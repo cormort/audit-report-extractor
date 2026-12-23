@@ -91,6 +91,9 @@ td{border:1px solid var(--border);padding:4px 8px;vertical-align:top}td:first-ch
   <section class="panel tabp" role="tabpanel" id="p-tb" aria-labelledby="t-tb" hidden>
     <div class="row" id="f-tb">
       <input type="search" data-k="q" placeholder="表名或科目關鍵字，如：收支餘絀審定表" aria-label="表格關鍵字">
+      <select id="which" aria-label="表別">
+        <option value="">四張主要表</option><option>收支餘絀表</option><option value="基金來源用途餘絀表">基金來源用途餘絀表（政事型）</option><option>餘絀撥補表</option><option>現金流量表</option><option>平衡表</option><option>綜計表／簡表</option><option value="all">全部表格（含審核意見內的表）</option>
+      </select>
       <select data-k="year" data-all="全部年度" aria-label="年度"></select>
       <select data-k="dept" data-all="全部主管" aria-label="主管"></select>
       <select data-k="unit" data-all="全部基金／單位" aria-label="基金或單位"></select>
@@ -145,6 +148,7 @@ async function load(files) {
     $('msg').textContent = '完成。';
   } catch (e) { $('msg').textContent = '無法啟動 PDF 解析：' + e.message; }
   finally { busy = false; $('file').disabled = false; $('file').value = ''; $('bar').hidden = true; }
+  if (!UI.tb.rows.some(t => t.main)) $('which').value = 'all'; // 總決算審核報告沒有各基金的四張表
   if (UI.op.rows.length || UI.tb.rows.length) {
     $('work').hidden = false;
     if (!('kind' in UI.op.f) && UI.op.rows.some(r => r.kind === '重要審核意見')) UI.op.f.kind = '重要審核意見';
@@ -167,11 +171,11 @@ function hits(k, skip) {
   const u = UI[k], q = (u.f.q || '').trim().split(/\s+/).filter(Boolean);
   return u.rows.filter(r => u.keys.every(x => x === skip || !u.f[x] || String(r[x] ?? '') === u.f[x])
     && (!q.length || (t => q.every(w => t.includes(w)))(r._t ??= u.text(r)))
-    && (k !== 'tb' || !$('onlybad').checked || (r.check && r.check.bad)));
+    && (k !== 'tb' || ((w => w === 'all' || (w ? r.main === w : r.main && r.main !== '綜計表／簡表'))($('which').value) && (!$('onlybad').checked || (r.check && r.check.bad)))));
 }
 function refresh(k) {
   const u = UI[k];
-  $('f-' + k).querySelectorAll('select').forEach(s => {
+  $('f-' + k).querySelectorAll('select[data-k]').forEach(s => {
     const key = s.dataset.k, vals = [...new Set(hits(k, key).map(r => String(r[key] ?? '')).filter(Boolean))];
     if (u.f[key] && !vals.includes(u.f[key])) vals.push(u.f[key]);
     if (key === 'year') vals.sort((a, b) => a - b);

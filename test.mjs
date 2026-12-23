@@ -3,8 +3,11 @@
 import assert from 'assert'; import { C, readPdf } from './node-pdf.mjs';
 const T = (s, x, y, w, h = 12) => ({ s, x, y, w, h });
 
-assert.equal(C.toNumber('- 21,914,554,234.00'), -21914554234); assert.equal(C.toNumber('－'), null); assert.equal(C.cnNum('八十八'), 88);
+assert.equal(C.toNumber('- 21,914,554,234.00'), -21914554234); assert.equal(C.toNumber('－'), null); assert.equal(C.toNumber('＋1,140,188.96'), 1140188.96); assert.equal(C.toNumber(C.fix('﹣7,881')), -7881); assert.equal(C.cnNum('八十八'), 88);
 assert.equal(C.fix('公務人員考詴'), '公務人員考試'); assert.equal(C.tight('業 務 收 入 104 年度'), '業務收入104年度');
+
+for (const [t, k] of [['行政院國家發展基金收支餘絀審定表', '收支餘絀表'], ['離島建設基金來源、用途及餘絀審定表', '基金來源用途餘絀表'], ['中央銀行盈虧撥補審定表', '餘絀撥補表'], ['中央銀行盈虧審定後資產負債表', '平衡表'], ['交通作業基金餘絀審定後現金流量表', '現金流量表'],
+  ['國立大學校院校務基金餘絀審定後彙總平衡表', '平衡表'], ['四、餘絀審定後平衡綜計表（科目別）', '綜計表／簡表'], ['表2畜產改良作業基金收支餘絀審定情形表', ''], ['交通作業基金所屬分預算收支餘絀概況表', '']]) assert.equal(C.mainOf(t), k, t);
 
 // 一張帶框線、合併表頭的小表：欄位歸屬、列、勾稽不符都要對
 const H = [100, 124, 140, 230].map(y => ({ y, a: y === 124 ? 300 : 50, b: 500 })), V = [150, 220, 300].map(x => ({ x, a: 100, b: 230 })).concat({ x: 400, a: 124, b: 230 });
@@ -17,6 +20,10 @@ assert.equal(t.title, '某某基金收支餘絀審定表'); assert.equal(t.unitT
 assert.deepEqual(t.head, ['科目', '預算數', '決算審定數', '比較增減／金額', '比較增減／％']);
 assert.deepEqual(t.rows[1].v, ['支出', '800', '700', '- 100', '12.50']);
 assert.equal(t.check.bad, 1); assert.equal(t.rows[2].bad.expect, 300);
+
+// 被字距拆開的金額要接回；兩個獨立數字不可黏在一起
+const ln = (...a) => C.toLines(a.map(([s, x, w]) => T(s, x, 50, w)))[0].s;
+assert.equal(ln(['+', 10, 5], ['926,557,92', 20, 50], ['6.00', 74, 20]), '+ 926,557,926.00'); assert.equal(ln(['5.00', 10, 20], ['1,234', 40, 30]), '5.00 1,234');
 
 // 意見：主管 → 重要審核意見 → （一）標題跨行＋內文＋據復，遇下一節停止
 const L = (s, y, h = 12, x = 43) => T(s, x, y, s.length * h, h), body = '本年度執行情形經查核有下列尚待改善情事經函請交通部檢討改善。';

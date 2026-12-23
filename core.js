@@ -6,17 +6,17 @@
 /* ── 文字工具 ── */
 const RAD = { '⺠': '民', '⻑': '長', '⻄': '西', '⻘': '青', '⻝': '食', '⻩': '黃', '⻆': '角', '⻭': '齒', '⻯': '龍', '⻜': '飛', '⺟': '母', '⻤': '鬼', '⻣': '骨', '詴': '試', '帄': '平' }; // 後兩個是部分年度 PDF 字型對照表的錯碼
 // 只正規化部首／相容漢字與全形數字，保留全形標點與「－」
-const fix = s => s.replace(/[詴帄⺀-⻿⼀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ．，]/g, c => c === '，' ? c : RAD[c] || c.normalize('NFKC')).replace(/[\u0000-\u001f\ue000-\uf8ff]/g, '');
+const fix = s => s.replace(/[詴帄⺀-⻿⼀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ．，]/g, c => c === '，' ? c : RAD[c] || c.normalize('NFKC')).replace(/﹣/g, '-').replace(/﹢/g, '+').replace(/[\u0000-\u001f\ue000-\uf8ff]/g, '');
 const CJK = '\\u2e80-\\u9fff\\uf900-\\ufaff\\u3000-\\u303f\\uff00-\\uffef％‰○●';
 const RE_SP1 = new RegExp(`([${CJK}])\\s+(?=[${CJK}])`, 'g');
 const RE_SP2 = new RegExp(`([${CJK}])\\s+(?=[\\w(\\[.,+-])|([\\w)\\].,%+-])\\s+(?=[${CJK}])`, 'g');
 const tight = s => s.replace(/\s+/g, ' ').replace(RE_SP1, '$1').replace(RE_SP2, '$1$2').trim();
-const NUM = /^[-－–−]?\s*(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/;
+const NUM = /^[-－–−+＋]?\s*(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/;
 const NIL = /^[-－–−—─]+$/;
 const isNum = s => NUM.test(s) || NIL.test(s);
 function toNumber(s) {
   if (!NUM.test(s)) return null;
-  const n = Number(s.replace(/[,\s]/g, '').replace(/^[-－–−]/, '-'));
+  const n = Number(s.replace(/[,\s]/g, '').replace(/^[-－–−]/, '-').replace(/^[+＋]/, ''));
   return Number.isSafeInteger(Math.trunc(n)) ? n : null;
 }
 const CN = '〇一二三四五六七八九';
@@ -35,10 +35,12 @@ const ap = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
 const charW = c => c.charCodeAt(0) > 0x2e7f ? 2 : 1;
 /* 粗體疊印：同一字在幾乎同一位置重複畫（也可能「中／中華／華民」交錯重疊），逐字比對只留一個 */
 function dedupe(o, seen, items) {
-  const cs = [...o.s], tot = cs.reduce((a, c) => a + charW(c), 0), tol = Math.max(0.8, o.h * 0.12), row = Math.round(o.y / 2);
+  const cs = [...o.s], half = cs.filter(c => /[,.\s]/.test(c)).length, full = cs.reduce((a, c) => a + charW(c), 0);
+  const cw = half && o.w < full * o.h * 0.5 * 0.97 ? c => /[,.\s]/.test(c) ? 0.5 : charW(c) : charW; // 比例字型的逗點、空白只有半個數字寬
+  const tot = cs.reduce((a, c) => a + cw(c), 0), tol = Math.max(0.8, o.h * 0.2), row = Math.round(o.y / 2);
   let acc = 0, cur = null;
   for (const c of cs) {
-    const x = o.x + o.w * acc / tot, w = o.w * charW(c) / tot; acc += charW(c);
+    const x = o.x + o.w * acc / tot, w = o.w * cw(c) / tot; acc += cw(c);
     if (c !== ' ') {
       const dup = [row - 1, row, row + 1].some(r => (seen.get(c + r) || []).some(q => Math.abs(q[0] - x) < tol && Math.abs(q[1] - o.y) < 1.5));
       if (dup) { cur = null; continue; }
@@ -60,7 +62,7 @@ async function readPage(pdfjs, page) {
     if (!s.trim()) continue;
     dedupe({ x: m[4], y: m[5], w: it.width, h, s }, seen, items);
   }
-  const ol = await page.getOperatorList(), H = [], V = [], st = [];
+  const ol = await page.getOperatorList(), H = [], V = [], st = [], clips = [], imgs = [];
   let ctm = VT;
   const seg = (a, b) => {
     const dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
@@ -78,6 +80,7 @@ async function readPage(pdfjs, page) {
       const stroke = A[0] === O.stroke || A[0] === O.closeStroke || A[0] === O.fillStroke || A[0] === O.eoFillStroke || A[0] === O.closeFillStroke || A[0] === O.closeEOFillStroke;
       const fill = A[0] === O.fill || A[0] === O.eoFill;
       const d = A[1] && A[1][0];
+      if (A[0] === O.endPath && A[2]) { const p = ap(ctm, A[2][0], A[2][1]), q = ap(ctm, A[2][2], A[2][3]); clips.push([Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])]); }
       if ((!stroke && !fill) || !d) continue;
       let cur = null, start = null, box = null;
       const flush = () => { // 填色細長矩形＝畫線
@@ -95,6 +98,13 @@ async function readPage(pdfjs, page) {
       }
       flush();
     }
+    else if (f === O.paintImageXObject) { const p = ap(ctm, 0, 0), q = ap(ctm, 1, 1); imgs.push([Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])]); }
+  }
+  // 框線畫在圖片裡的表：每格文字都帶儲存格裁切框，用裁切框的邊還原格線
+  for (const g of imgs) {
+    const c = clips.filter(b => b[0] > g[0] - 8 && b[2] < g[2] + 14 && b[1] > g[1] - 3 && b[3] < g[3] + 3 && b[2] - b[0] > 8 && b[3] - b[1] > 6 && (b[2] - b[0]) * (b[3] - b[1]) < (g[2] - g[0]) * (g[3] - g[1]) * 0.5);
+    if (new Set(c.map(b => b.map(Math.round).join())).size < 6) continue;
+    for (const [x0, y0, x1, y1] of c) { seg([x0, y0], [x1, y0]); seg([x0, y1], [x1, y1]); seg([x0, y0], [x0, y1]); seg([x1, y0], [x1, y1]); }
   }
   return { img: ol.fnArray.filter(f => f === O.paintImageXObject || f === O.paintImageMaskXObject || f === O.paintInlineImageXObject).length, n: page.pageNumber, w: vp.width, h: vp.height, items, H: mergeH(H), V: mergeV(V) };
 }
@@ -132,7 +142,10 @@ function mainH(its) { // 該行字數最多的字級
 function joinItems(its) {
   let s = '', e = null;
   for (const i of its) { s += (e !== null && i.x - e > i.h * 0.18 ? ' ' : '') + i.s; e = i.x + i.w; }
-  return tight(s);
+  s = tight(s);
+  // 「926,557,92 6.00」：一個金額被字距拆開（各段單獨看不成數字，合起來才是）
+  const j = s.replace(/\s/g, ''), ps = s.replace(/^[-－–−+＋]\s*/, '').split(' ');
+  return ps.length > 1 && /,\d{3}/.test(j) && NUM.test(j) && (ps.some(q => !NUM.test(q)) || /\.\d \d$|^[-－–−+＋]\s*\d{1,2} \d/.test(s)) ? s.replace(/(?<=[\d,.]) (?=[\d,.])/g, '') : s;
 }
 
 /* ── 表格：由框線連通塊定出範圍與欄，列依橫線或文字行 ── */
@@ -142,7 +155,7 @@ function regions(pg) {
   for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) {
     const [h, v] = S[i].t === 'h' ? [S[i], S[j]] : [S[j], S[i]];
     if (S[i].t === S[j].t) continue;
-    if (v.x >= h.a - 4 && v.x <= h.b + 4 && h.y >= v.a - 4 && h.y <= v.b + 4) id[find(i)] = find(j);
+    if (v.x >= h.a - 4 && v.x <= h.b + 4 && h.y >= v.a - 6 && h.y <= v.b + 6) id[find(i)] = find(j);
   }
   const g = new Map();
   S.forEach((s, i) => { const k = find(i); if (!g.has(k)) g.set(k, { H: [], V: [] }); g.get(k)[s.t.toUpperCase()].push(s); });
@@ -150,7 +163,8 @@ function regions(pg) {
   for (const { H, V } of g.values()) {
     if (H.length < 2 || !V.length) continue;
     const x0 = Math.min(...H.map(h => h.a), ...V.map(v => v.x)), x1 = Math.max(...H.map(h => h.b), ...V.map(v => v.x));
-    const y0 = Math.min(...H.map(h => h.y)), y1 = Math.max(...H.map(h => h.y));
+    const y0 = Math.min(...H.map(h => h.y)), yh = Math.max(...H.map(h => h.y)), low = V.filter(v => v.b > yh + 6).map(v => v.b);
+    const y1 = low.length > 2 ? Math.max(...low) : yh; // 底線漏畫的表：以直線下緣為底
     if (x1 - x0 < 80 || y1 - y0 < 24) continue;
     const xs = [x0]; // 欄界
     for (const x of [...V.filter(v => v.b - v.a > 7).map(v => v.x), x1].sort((a, b) => a - b)) if (x - xs[xs.length - 1] > 5) xs.push(x);
@@ -216,6 +230,9 @@ function buildTable(pg, r) {
     const ls = toLines(bands[0]), k = ls.findIndex(l => l.its.filter(i => i.c[0] > 0 && isNum(i.s.trim())).length >= Math.min(2, n - 1));
     if (k > 0) { headIts = ls.slice(0, k).flatMap(l => l.its); bands[0] = ls.slice(k).flatMap(l => l.its); }
   }
+  // 第一層是合併表頭、下一帶全是文字欄名 → 第二層表頭
+  const h2 = bands[0];
+  if (bands.length > 1 && headIts.some(i => i.c[0] !== i.c[1]) && h2.every(i => !/\d|^\s*[-－—]+\s*$/.test(i.s)) && new Set(h2.map(i => i.c[0])).size >= Math.max(3, n * 0.7)) headIts = headIts.concat(bands.shift());
   const head = [...Array(n)].map((_, c) => {
     const parts = []; // [span, text]
     for (const l of toLines(headIts.filter(i => i.c[0] <= c && i.c[1] >= c))) {
@@ -240,11 +257,12 @@ function bandRows(b, n) {
   const numCnt = [...Array(n)].map((_, c) => c ? lines.filter(l => isNum(l.v[c])).length : 0);
   const merge = (a, z) => { a.v = a.v.map((s, c) => tight(s && z.v[c] ? s + (/[A-Za-z]$/.test(s) && /^[A-Za-z]/.test(z.v[c]) ? ' ' : '') + z.v[c] : s || z.v[c])); return a; };
   if (Math.max(...numCnt) < 2 && lines.length > 1 && lines.filter(l => l.v[0]).length <= 3) return [lines.reduce(merge)]; // 一格多行＝同一列
-  const only0 = l => l && l.v[0] && l.v.slice(1).every(s => !s), no0 = l => l && !l.v[0], hasNum = l => l.v.slice(1).some(isNum);
+  const only0 = l => l && l.v[0] && l.v.slice(1).every(s => !s), no0 = l => l && !l.v[0], hasNum = l => l.v.slice(1).some(s => isNum(s.replace(/^[﹡＊*]\s*/, '')));
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i], p = out[out.length - 1];
     if (no0(l) && hasNum(l) && only0(p) && !p.done && only0(lines[i + 1])) { merge(p, l); merge(p, lines[++i]); p.done = true; continue; } // 名稱兩行、數字置中
+    if (p && l.v.some(Boolean) && l.v.every((s, c) => !s || (c && /^\d$/.test(s) && /,\d{3}\.\d$/.test(p.v[c])))) { merge(p, l); continue; } // 欄寬不足，末位小數折到下一行
     if (no0(l) && !hasNum(l) && p) { merge(p, l); continue; } // 說明欄續行
     if (p && !hasNum(l) && l.v[0] && l.v.slice(1).some(Boolean) && lastTextOpen(p, l)) { merge(p, l); continue; } // 名稱與說明欄同時續行
     out.push(l);
@@ -292,7 +310,7 @@ const pageLabel = pg => {
 /* 整頁：表格＋扣掉表格後的內文行 */
 function pageParts(pg) {
   const rs = regions(pg), tables = [], used = new Set(), label = pageLabel(pg);
-  let prev = 0;
+  let prev = 0, last = null;
   rs.forEach((r, k) => {
     const t = buildTable(pg, r);
     pg.items.forEach(i => inBox(i, r) && used.add(i));
@@ -300,7 +318,11 @@ function pageParts(pg) {
     // 統計圖的座標格線：沒有中文表頭、大半是空格
     if (!t || !t.rows.length || (t.head.filter(h => /[\u3400-\u9fff]{2}/.test(h)).length < 2 && (cells.filter(Boolean).length < cells.length * 0.6 || !t.head.some(Boolean)))) return;
     const nx = rs.slice(k + 1).find(q => q.y0 > r.y1 && q.x0 < r.x1 && q.x1 > r.x0);
-    const nt = notesOf(pg, r, nx ? nx.y0 : pg.h * 0.95), m = titleOf(pg, r, prev, t.inner.top);
+    const nt = notesOf(pg, r, nx ? nx.y0 : pg.h * 0.95);
+    // 左右並列的兩框（資產｜負債）共用一個橫跨兩框的表名
+    const pair = q => q !== r && Math.abs(q.y0 - r.y0) < 3 && Math.abs(q.y1 - r.y1) < 3, sib = rs.find(pair);
+    const m = last && pair(last.r) ? last.m : titleOf(pg, sib ? { ...r, x0: Math.min(r.x0, sib.x0), x1: Math.max(r.x1, sib.x1) } : r, prev, t.inner.top);
+    last = { r, m };
     nt.forEach(l => l.its.forEach(i => used.add(i))); m.its.forEach(i => used.add(i));
     prev = r.y1;
     tables.push({ frag: m.frag, title: m.title, unitText: m.unit, date: m.date, head: t.head, rows: t.rows, notes: [...(t.inner.notes || []), ...nt.map(l => l.s)].join('\n'), page: pg.n, label, box: [r.x0, r.y0, r.x1, r.y1] });
@@ -451,6 +473,7 @@ function extract(pages, name = '') {
   index.forEach(x => { const g = grams(key(x.title)); let best = 0; gs.forEach((q, i) => { let n = 0; for (const t of g) if (q.has(t)) n++; const r = n / Math.min(g.size, q.size); if (n > 5 && r >= 0.7 && r > best) { best = r; x.hit = i; } }); x.found = best > 0; });
   const ops = records.filter(r => r.kind === '重要審核意見'), nz = s => s.replace(/\s|（.*?）|\(.*?\)/g, '');
   index.forEach(x => { if (x.found) x.deptOk = !x.dept || nz(ops[x.hit].dept) === nz(x.dept); });
+  tables.forEach(t => t.main = mainOf(t.title));
   return { noText: pages.filter(p => p.img && p.items.reduce((a, i) => a + i.s.length, 0) < 15).map(p => p.n), name, year: yearOf(pages, name), pages: pages.length, chars: pages.reduce((a, p) => a + p.items.reduce((b, i) => b + i.s.length, 0), 0), records, index, tables };
 }
 /* 對開表：標題與欄位分印在左右兩頁，列數相同時左右接合 */
@@ -494,5 +517,13 @@ function mergeTables(ts) {
   return out;
 }
 
-root.AuditCore = { extract, readIndex, sections, bodySize, key, readPage, pageParts, toLines, tight, fix, isNum, toNumber, cnNum, regions, CONT };
+/* 主要表：各基金的審定決算表（表名固定）；審核意見裡的「表N」與概況表不算。政事型基金為「基金來源、用途及餘絀」，沒有撥補表 */
+function mainOf(title) {
+  const s = title.replace(/\s/g, '').replace(/[（(].*?[）)]/g, '');
+  if (/^表\d|概況|明細/.test(s) || !/審定.*表$/.test(s)) return '';
+  const k = /撥補/.test(s) ? '餘絀撥補表' : /現金流量|資金運用/.test(s) ? '現金流量表' : /平衡表|平衡綜計表|資產負債/.test(s) ? '平衡表' : /來源.*用途/.test(s) ? '基金來源用途餘絀表' : /收支|損益/.test(s) ? '收支餘絀表' : '';
+  return k && /綜計|簡表|簡明/.test(s) ? '綜計表／簡表' : k;
+}
+
+root.AuditCore = { mainOf, extract, readIndex, sections, bodySize, key, readPage, pageParts, toLines, tight, fix, isNum, toNumber, cnNum, regions, CONT };
 })(typeof window !== 'undefined' ? window : globalThis);
