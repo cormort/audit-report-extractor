@@ -267,6 +267,7 @@ const tabs = ['op', 'tb', 'ck'];
 const show = k => tabs.forEach(t => { const on = t === k; $('p-' + t).hidden = !on; $('t-' + t).setAttribute('aria-selected', on); $('t-' + t).tabIndex = on ? 0 : -1; });
 tabs.forEach((k, i) => { $('t-' + k).onclick = () => show(k); $('t-' + k).onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (d) { const n = tabs[(i + d) % 3]; show(n); $('t-' + n).focus(); } }; });
 $('file').onchange = e => load(e.target.files);
+if ($('file').files.length) load($('file').files); // 程式載完前就選好的檔案
 const drop = $('drop');
 ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 drop.addEventListener('dragover', () => drop.classList.add('over'));
