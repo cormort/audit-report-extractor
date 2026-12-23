@@ -449,7 +449,7 @@ function readIndex(pages) {
     if (!lead.length) { if (out.length) break; continue; }
     for (const l of ls) {
       const sq = l.s.replace(/\s/g, '');
-      if (/彙總索引/.test(sq) || FOOT.test(sq)) continue;
+      if (/彙總索引/.test(sq) || (FOOT.test(sq) && !/[.·…‥．]{2}$/.test(buf))) continue; // 點線後單獨一行的頁碼不是頁尾
       const m = sq.match(/^(.*?)[.·…‥．]*([甲乙丙])[-－—–](\d+)$/);
       if (m) { out.push({ dept, title: (buf + m[1]).replace(/[.·…‥．]+$/, ''), label: m[2] + '-' + m[3] }); buf = ''; }
       else if (!buf && (isDept(sq.replace(/[（(].*?[)）]$/, '')) || l.h > 14.8 || /^(省市|各)?地方政府$/.test(bare(sq)))) { dept = isDept(sq.replace(/[（(].*?[)）]$/, '')) ? bare(sq).replace(/[（(]公開.*$/, '') : /^(省市|各)?地方政府$/.test(bare(sq)) ? '' : dept; }
