@@ -258,6 +258,14 @@ function bandRows(b, n) {
   const merge = (a, z) => { a.v = a.v.map((s, c) => tight(s && z.v[c] ? s + (/[A-Za-z]$/.test(s) && /^[A-Za-z]/.test(z.v[c]) ? ' ' : '') + z.v[c] : s || z.v[c])); return a; };
   if (Math.max(...numCnt) < 2 && lines.length > 1 && lines.filter(l => l.v[0]).length <= 3) return [lines.reduce(merge)]; // 一格多行＝同一列
   const only0 = l => l && l.v[0] && l.v.slice(1).every(s => !s), no0 = l => l && !l.v[0], hasNum = l => l.v.slice(1).some(s => isNum(s.replace(/^[﹡＊*]\s*/, '')));
+  // 名稱與數字字級不同、基線差不到半個字：是同一列
+  const fits = (a, b) => a && b && b.v[0] && a.v.every((s, c) => !s || !b.v[c]);
+  for (let i = 0; i + 1 < lines.length; i++) { const [a, b] = [lines[i], lines[i + 1]], [m, d] = no0(a) ? [b, a] : [a, b]; if (no0(d) && hasNum(d) && only0(m) && b.y - a.y < m.h * 0.4) lines.splice(i, 2, merge(m, d)); }
+  // 某一欄的數字印得高低不齊而自成一行：併回相鄰、該欄正好空白的那列
+  for (let i = 0; i < lines.length; i++) if (no0(lines[i]) && hasNum(lines[i])) {
+    const k = [i + 1, i - 1].find(k => fits(lines[i], lines[k]) && hasNum(lines[k]) && Math.abs(lines[k].y - lines[i].y) < lines[i].h * 2.2);
+    if (k >= 0) { merge(lines[k], lines[i]); lines.splice(i--, 1); }
+  }
   // 名稱折成多行、數字只對齊其中一行或置中：先併「名稱｜數字｜名稱」，再併行距明顯較緊的相鄰行
   for (let i = 1; i + 1 < lines.length; i++) if (no0(lines[i]) && hasNum(lines[i]) && only0(lines[i - 1]) && !lines[i - 1].done && only0(lines[i + 1])) {
     const [a, b, c] = lines.splice(i - 1, 3); lines.splice(i - 1, 0, Object.assign(merge(merge(a, b), c), { end: c.y, done: true }));
@@ -482,7 +490,7 @@ function extract(pages, name = '') {
   index.forEach(x => { const g = grams(key(x.title)); let best = 0; gs.forEach((q, i) => { let n = 0; for (const t of g) if (q.has(t)) n++; const r = n / Math.min(g.size, q.size); if (n > 5 && r >= 0.7 && r > best) { best = r; x.hit = i; } }); x.found = best > 0; });
   const ops = records.filter(r => r.kind === '重要審核意見'), nz = s => s.replace(/\s|（.*?）|\(.*?\)/g, '');
   index.forEach(x => { if (x.found) x.deptOk = !x.dept || nz(ops[x.hit].dept) === nz(x.dept); });
-  tables.forEach(t => t.main = mainOf(t.title));
+  tables.forEach(t => { t.main = mainOf(t.title); audit(t); }); crossAudit(tables);
   return { noText: pages.filter(p => p.img && p.items.reduce((a, i) => a + i.s.length, 0) < 15).map(p => p.n), name, year: yearOf(pages, name), pages: pages.length, chars: pages.reduce((a, p) => a + p.items.reduce((b, i) => b + i.s.length, 0), 0), records, index, tables };
 }
 /* 對開表：標題與欄位分印在左右兩頁，列數相同時左右接合 */
@@ -529,9 +537,88 @@ function mergeTables(ts) {
 /* 主要表：各基金的審定決算表（表名固定）；審核意見裡的「表N」與概況表不算。政事型基金為「基金來源、用途及餘絀」，沒有撥補表 */
 function mainOf(title) {
   const s = title.replace(/\s/g, '').replace(/[（(].*?[）)]/g, '');
-  if (/^表\d|概況|明細/.test(s) || !/審定.*表$/.test(s)) return '';
+  if (/^表\d|概況|明細|總決算/.test(s) || !/審定.*表$/.test(s)) return '';
   const k = /撥補/.test(s) ? '餘絀撥補表' : /現金流量|資金運用/.test(s) ? '現金流量表' : /平衡表|平衡綜計表|資產負債/.test(s) ? '平衡表' : /來源.*用途/.test(s) ? '基金來源用途餘絀表' : /收支|損益/.test(s) ? '收支餘絀表' : '';
   return k && /綜計|簡表|簡明/.test(s) ? '綜計表／簡表' : k;
+}
+
+/* 檢誤：四張主要表的細項加總、表內公式與跨表勾稽。結果放 t.issues＝[{rule,row,col,got,expect}]、t.tested＝{規則:比對次數}；公式經 88～114 年度報告試算才收錄 */
+const amt = s => { s = (s || '').trim(); return !s ? null : NIL.test(s) ? 0 : toNumber(s.replace(/^[＋+]\s*/, '')); };
+const PL = '(賸餘|餘絀|短絀)', FUND_BAL = '(基金餘額|累積)', CASH_NET = /^(本期)?現金及約當現金之?(淨增|淨減|增加|減少)/, EQUITY = '淨值|權益|業主權益|基金餘額|淨資產|基金餘額及餘絀';
+const FORMULA = { // [科目, [來源科目, 正負號, 可省略]…]；同名科目取第一個
+  收支餘絀表: [
+    [`^(業務|作業)${PL}`, ['^(業務|作業)收入$', 1], ['^(業務成本與費用|作業成本與費用|作業支出)$', -1]],
+    [`^(業務|作業)外${PL}`, ['^(業務|作業)外收入$', 1], ['^(業務|作業)外(費用|支出)$', -1]],
+    [`^本(期|年度)${PL}`, [`^(業務|作業)${PL}`, 1], [`^(業務|作業)外${PL}`, 1], ['^非常(賸餘|餘絀|短絀|損益)', 1, 1], ['^會計原則', 1, 1]],
+    ['^營業毛利', ['^營業收入$', 1], ['^營業成本$', -1]],
+    ['^營業(利益|淨利|損失)', ['^營業毛利', 1], ['^營業費用$', -1]],
+    ['^營業外(利益|損失)', ['^營業外收入$', 1], ['^營業外費用$', -1]],
+    ['^稅前(淨利|純益|盈餘)', ['^營業(利益|淨利|損失)', 1], ['^營業外(利益|損失)', 1]],
+    ['^本期(淨利|純益)', ['^稅前(淨利|純益)', 1], ['^所得稅', -1]]],
+  基金來源用途餘絀表: [[`^本期${PL}`, ['^基金來源$', 1], ['^基金用途$', -1]]],
+  平衡表: [['^(合計|總計|資產合計|資產總計)$', ['^資產(總額)?$', 1]], ['^資產(總額)?$', ['^負債(總額)?$', 1], [`^(${EQUITY})(總額)?$`, 1]]],
+  現金流量表: [['^期末現金', ['^期初現金', 1], [CASH_NET.source, 1]]],
+};
+const TOPS = { 收支餘絀表: /^(業務|作業|營業)外?(總)?(收入|成本|支出|費用|毛利|利益|損失|賸餘|餘絀|短絀)|^(本期|本年度|稅前|所得稅|非常|會計原則|繼續|停業)/, 基金來源用途餘絀表: /^(基金來源|基金用途|本期|本年度|期初|期末|解繳(國|公)庫$)/, 餘絀撥補表: /之部$|^未分配|^待填補/ };
+function audit(t) {
+  t.issues = t.rows.flatMap((r, row) => r.bad ? [{ rule: '比較增減', row, col: r.bad.col, got: amt(r.v[r.bad.col]), expect: r.bad.expect }] : []); t.tested = t.check ? { 比較增減: t.check.n } : {};
+  if (!t.main || t.main === '綜計表／簡表') return;
+  const R = t.rows, nm = R.map(r => (r.v[0] || '').replace(/\s/g, '').replace(/^([（(]?[一二三四五六七八九十\d]+[）)、.．])+/, '')), bs = t.main === '平衡表';
+  const cols = t.head.map((h, c) => c).filter(c => c && !/[％%]|修正|增減/.test(t.head[c]) && R.some(r => amt(r.v[c]))), at = re => nm.findIndex(s => new RegExp(re).test(s)), near = (a, b) => Math.abs(a - b) <= 3.5;
+  // 每個金額欄各驗一次；terms＝[[列, ±1]]
+  const eq = (rule, row, terms) => cols.flatMap(col => {
+    const got = amt(R[row].v[col]), ns = terms.map(([k]) => amt(R[k].v[col])); if (got === null || ns.some((n, i) => n === null && R[terms[i][0]].v[col])) return [];
+    const sum = ns.reduce((a, n, i) => a + (rule === '細項加總' && /^減[：:]|^累積短絀$/.test(nm[terms[i][0]]) ? -Math.abs(n) : terms[i][1] * n), 0);
+    if (!got && !sum) return [];
+    const ok = d => Math.abs(d) <= 1.01 + terms.length * 0.5;
+    return [{ rule, row, col, got, expect: Math.round(sum * 100) / 100, ok: ok(got - sum) || (/^累積餘絀/.test(nm[row]) && ok(Math.abs(got) - Math.abs(sum))) }];
+  });
+  const add = os => os.forEach(({ ok, ...o }) => { t.tested[o.rule] = (t.tested[o.rule] || 0) + 1; if (!ok) t.issues.push(o); });
+  const formula = (z, ...ts) => { const i = at(z), u = ts.map(([re, g, opt]) => [at(re), g, opt]); if (i >= 0 && u.every(([k, , opt]) => k >= 0 || opt)) add(eq('表內公式', i, u.filter(([k]) => k >= 0))); };
+  // 細項加總：依縮排找細項；換頁後縮排會整塊位移，故幾種取法取不符最少者
+  const mid = t.main === '餘絀撥補表' && nm.some(s => /者$/.test(s)), x0 = Math.min(...R.map(r => r.x ?? 1e9)), TOP = mid ? /之部$/ : TOPS[t.main], top = i => TOP.test(nm[i]) && (t.main !== '收支餘絀表' || R[i].x <= x0 + 3);
+  const big = new RegExp(`^(資產|負債|${EQUITY})$`), end = /合計|總計|總額$/, sums = []; t.skip = false;
+  if (t.main !== '現金流量表') R.forEach((r, i) => {
+    if (r.x == null || end.test(nm[i]) || (TOP && !(top(i) && /收入|成本|支出|費用|之部|來源|用途/.test(nm[i])))) return;
+    let j = i + 1; while (j < R.length && (TOP ? !top(j) : !end.test(nm[j]) && !big.test(nm[j]) && (big.test(nm[i]) || R[j].x > r.x + 3.5))) j++;
+    const b = R.slice(i + 1, j).map((q, k) => [i + 1 + k, 1]), x = k => R[k].x ?? 1e9; if (!b.length) return;
+    if (bs && big.test(nm[i]) && b.reduce((a, [k]) => a.some(v => near(v, x(k))) ? a : [...a, x(k)], []).length > 3) t.skip = true; // 縮排雜亂（88 年度），無法判讀上下層
+    const lo = Math.min(...b.map(([k]) => x(k))), x1 = x(i + 1), who = mid ? b.filter(([k]) => /者$/.test(nm[k])) : [];
+    sums.push((who.length ? [who] : [b.filter(([k]) => near(x(k), x1)), b.filter(([k]) => near(x(k), lo)), b.filter(([k]) => x(k) <= x1 + 3.5), b]).map(k => eq('細項加總', i, k)).reduce((a, o) => o.filter(q => !q.ok).length < a.filter(q => !q.ok).length ? o : a));
+  });
+  if (!t.skip) sums.forEach(add);
+  (FORMULA[t.main] || []).forEach(q => formula(...q));
+  if (t.main === '基金來源用途餘絀表' && nm.slice(at('^期初' + FUND_BAL) + 1, Math.max(0, at('^期末' + FUND_BAL))).every(s => /^解繳(國|公)庫$/.test(s))) formula('^期末' + FUND_BAL, [`^本期${PL}`, 1], ['^期初' + FUND_BAL, 1], ['^解繳(國|公)庫$', -1, 1]);
+  if (t.main === '餘絀撥補表' && !mid) { formula('^未分配(賸餘|盈餘)$', ['^(賸餘|盈餘)之部$', 1], ['^分配之部$', -1]); formula('^待填補之?(短絀|虧損)$', ['^(短絀|虧損)之部$', 1], ['^填補之部$', -1]); }
+  if (t.main === '現金流量表') {
+    const net = nm.map((s, i) => /活動之(淨現金|現金淨)流/.test(s) ? i : -1).filter(i => i >= 0), z = at(CASH_NET), fx = at('^匯率');
+    if (z > 0 && net.length === 3) add(eq('表內公式', z, [...net, fx].filter(k => k >= 0).map(k => [k, 1])));
+    net.forEach((i, k) => { // 業務活動先有「未計利息股利之現金流入」小計，從該列起加
+      let s = []; for (let j = i - 1; j >= 0 && !/活動之(現金流量|淨現金|現金淨)/.test(nm[j]); j--) { s.push([j, 1]); if (!k && /^未計利息股利之現金/.test(nm[j])) break; }
+      if (s.length) add(eq('細項加總', i, s));
+    });
+  }
+  R.forEach((r, row) => { const col = r.v[0] ? -1 : r.v.findIndex((v, c) => c && /\d{3}/.test(v)); if (col > 0) t.issues.push({ rule: '科目名稱空白', row, col, got: amt(r.v[col]), expect: null }); });
+}
+/* 跨表：同一基金的收支表餘絀＝撥補表餘絀；非營業基金的期初、期末現金＝平衡表現金（國營事業約當現金範圍不同，不比） */
+function crossAudit(ts) {
+  const U = new Map(), clean = s => (s || '').replace(/\s/g, '');
+  for (const t of ts) if (t.main && t.main !== '綜計表／簡表' && !/彙總/.test(t.title)) { // 校務基金彙總表的約當現金與沖銷口徑不同
+     const u = clean(t.title).replace(/(收支餘絀|基金來源|來源、?用途|餘絀撥補|盈虧撥補|損益計算|餘絀審定後|盈虧審定後|收支|損益|審定後).*$/, ''); U.has(u) || U.set(u, {}); U.get(u)[t.main] ??= t; }
+  const cell = (t, re, c) => { const row = t.rows.findIndex(r => re.test(clean(r.v[0]))); return row < 0 || c < 1 ? null : { row, col: c, n: amt(t.rows[row].v[c]) }; };
+  const rec = (rule, t, a, b, other) => { if (!a || a.n === null || b === null) return; t.tested[rule] = (t.tested[rule] || 0) + 1; if (Math.abs(a.n - b) > 1.51) t.issues.push({ rule, row: a.row, col: a.col, got: a.n, expect: b, ref: other.title }); };
+  for (const m of U.values()) {
+    const i = m.收支餘絀表, a = m.餘絀撥補表, s = m.現金流量表, b = m.平衡表, fin = t => t.head.findIndex((h, c) => c && /審定數(／金額)?$/.test(h));
+    if (i && a) {
+      const x = cell(i, /^母公司業主/, fin(i)) || cell(i, /^本(期|年度)(賸餘|餘絀|淨利|短絀|淨損)/, fin(i)), // 合併報表：撥補以歸屬母公司業主數為準
+        [p, q] = [/^本(期|年度)(賸餘|淨利)$/, /^本(期|年度)(短絀|淨損)$/].map(re => cell(a, re, fin(a))), n = v => v ? Math.abs(v.n || 0) : 0;
+      if (x && (p || q)) rec('收支表＝撥補表', a, { ...(p && p.n ? p : q || p), n: n(p) - n(q) }, x.n, i);
+    }
+    if (s && b && !/盈虧/.test(s.title)) {
+      const c = s.head.findIndex((h, k) => k && /決算|審定/.test(h) && !/增減|[％%]/.test(h)), [now, old] = b.head.map((h, k) => k).filter(k => k && !/增減|[％%]/.test(b.head[k])), B = k => k ? cell(b, /^(現金|銀行存款)$/, k)?.n ?? null : null;
+      rec('現金流量表＝平衡表', s, cell(s, /^期末現金/, c), B(now), b); rec('現金流量表＝平衡表', s, cell(s, /^期初現金/, c), B(old), b);
+    }
+  }
 }
 
 root.AuditCore = { mainOf, extract, readIndex, sections, bodySize, key, readPage, pageParts, toLines, tight, fix, isNum, toNumber, cnNum, regions, CONT };

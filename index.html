@@ -98,7 +98,7 @@ td{border:1px solid var(--border);padding:4px 8px;vertical-align:top}td:first-ch
       <select data-k="year" data-all="全部年度" aria-label="年度"></select>
       <select data-k="dept" data-all="全部主管" aria-label="主管"></select>
       <select data-k="unit" data-all="全部基金／單位" aria-label="基金或單位"></select>
-      <label><input type="checkbox" id="onlybad"> 只看勾稽不符</label>
+      <label><input type="checkbox" id="onlybad"> 只看檢誤不符</label>
     </div>
     <div class="row" style="margin-top:10px"><span id="n-tb" class="muted grow"></span>
       <button class="sec" id="all-tb">勾選／取消目前篩選</button><button id="x-tb">匯出 Excel</button></div>
@@ -172,7 +172,7 @@ function hits(k, skip) {
   const u = UI[k], q = (u.f.q || '').trim().split(/\s+/).filter(Boolean);
   return u.rows.filter(r => u.keys.every(x => x === skip || !u.f[x] || String(r[x] ?? '') === u.f[x])
     && (!q.length || (t => q.every(w => t.includes(w)))(r._t ??= u.text(r)))
-    && (k !== 'tb' || ((w => w === 'all' || (w ? r.main === w : r.main && r.main !== '綜計表／簡表'))($('which').value) && (!$('onlybad').checked || (r.check && r.check.bad)))));
+    && (k !== 'tb' || ((w => w === 'all' || (w ? r.main === w : r.main && r.main !== '綜計表／簡表'))($('which').value) && (!$('onlybad').checked || r.issues.length))));
 }
 function refresh(k) {
   const u = UI[k];
@@ -223,15 +223,20 @@ $('l-op').addEventListener('input', e => { const f = e.target.dataset.e; if (f) 
 let cur = null;
 function renderTables() {
   const h = hits('tb'), at = new Map(UI.tb.rows.map((r, i) => [r, i]));
-  $('l-tb').innerHTML = h.slice(0, UI.tb.shown).map(t => `<div class="${t === cur ? 'on' : ''}"><input type="checkbox" data-i="${at.get(t)}" aria-label="勾選此表"${UI.tb.sel.has(t) ? ' checked' : ''}><span><button data-i="${at.get(t)}">${esc(t.title)}</button><br><span class="meta">${esc([t.year, t.unit || t.dept, t.label].filter(Boolean).join('　'))}　${t.rows.length} 列</span> ${t.check && t.check.bad ? `<span class="tag bad">不符 ${t.check.bad}</span>` : ''}</span></div>`).join('')
+  $('l-tb').innerHTML = h.slice(0, UI.tb.shown).map(t => `<div class="${t === cur ? 'on' : ''}"><input type="checkbox" data-i="${at.get(t)}" aria-label="勾選此表"${UI.tb.sel.has(t) ? ' checked' : ''}><span><button data-i="${at.get(t)}">${esc(t.title)}</button><br><span class="meta">${esc([t.year, t.unit || t.dept, t.label].filter(Boolean).join('　'))}　${t.rows.length} 列</span> ${t.issues.length ? `<span class="tag bad">不符 ${t.issues.length}</span>` : ''}</span></div>`).join('')
     + (h.length > UI.tb.shown ? `<p class="empty"><button class="sec" data-more="tb">再顯示 200 張</button></p>` : h.length ? '' : '<p class="empty">沒有符合條件的表格。</p>');
   if (!cur || !h.includes(cur)) cur = h[0] || null;
   renderTable(); counts('tb');
 }
+function checkTag(t) {
+  const n = Object.values(t.tested).reduce((a, b) => a + b, 0), why = Object.entries(t.tested).map(([k, v]) => `${k} ${v}`).join('、');
+  return (t.issues.length ? `<span class="tag bad">檢誤不符 ${t.issues.length}</span> ${esc([...new Set(t.issues.map(q => `${t.rows[q.row].v[0]}：${E.issueText(q)}`))].slice(0, 3).join('；'))}` : n ? `<span class="tag ok">檢誤相符 ${n} 次</span> ${esc(why)}` : '')
+    + (t.skip ? ' <span class="tag p">縮排無法判讀，未驗細項加總</span>' : '');
+}
 function renderTable() {
   const t = cur; if (!t) { $('v-tb').innerHTML = ''; return; }
-  $('v-tb').innerHTML = `<div class="h3">${esc(t.title)}</div><div class="meta">${esc([t.date, t.unitText && '單位：' + t.unitText].filter(Boolean).join('　'))}　${srcLink(t)}　${t.check ? (t.check.bad ? `<span class="tag bad">勾稽不符 ${t.check.bad}／${t.check.n} 列</span>` : `<span class="tag ok">勾稽相符 ${t.check.n} 列</span>`) + ` ${esc(t.check.desc)}` : ''}</div>
-    <table><thead><tr>${t.head.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.v.map((v, c) => `<td class="${c && C.isNum(v) ? 'n' : ''}${r.bad && r.bad.col === c ? ' bad' : ''}"${r.bad && r.bad.col === c ? ` title="應為 ${r.bad.expect.toLocaleString('en-US')}"` : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+  $('v-tb').innerHTML = `<div class="h3">${esc(t.title)}</div><div class="meta">${esc([t.date, t.unitText && '單位：' + t.unitText].filter(Boolean).join('　'))}　${srcLink(t)}　${checkTag(t)}</div>
+    <table><thead><tr>${t.head.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, n) => `<tr>${r.v.map((v, c) => { const q = t.issues.filter(q => q.row === n && q.col === c); return `<td class="${c && C.isNum(v) ? 'n' : ''}${q.length ? ' bad' : ''}"${q.length ? ` title="${esc(q.map(E.issueText).join('；'))}"` : ''}>${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>
     <p class="muted" style="white-space:pre-wrap">${esc(t.notes)}</p>`;
 }
 $('l-tb').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) { cur = UI.tb.rows[b.dataset.i]; $('l-tb').querySelectorAll('.on').forEach(x => x.className = ''); b.closest('div').className = 'on'; renderTable(); $('v-tb').scrollTop = 0; } });
@@ -240,13 +245,14 @@ document.addEventListener('click', e => { const k = e.target.dataset?.more; if (
 /* ── 核對 ── */
 function renderCheck() {
   $('p-ck').innerHTML = docs.filter(d => d.result).map(d => {
-    const r = d.result, miss = r.index.filter(x => !x.found), dep = r.index.filter(x => x.found && !x.deptOk), ck = r.tables.filter(t => t.check), n = ck.reduce((a, t) => a + t.check.n, 0), bad = ck.flatMap(t => t.rows.filter(x => x.bad).map(x => [t, x]));
+    const r = d.result, miss = r.index.filter(x => !x.found), dep = r.index.filter(x => x.found && !x.deptOk), bad = r.tables.flatMap(t => t.issues.map(q => [t, q])), skip = r.tables.filter(t => t.skip || (t.main && t.main !== '綜計表／簡表' && !t.tested.細項加總 && !t.tested.表內公式)), rules = [...new Set(r.tables.flatMap(t => [...Object.keys(t.tested), ...t.issues.map(q => q.rule)]))];
     return `<div class="h3">${esc(d.name)}</div>
       <p>${r.index.length ? `報告內「重要審核意見彙總索引」列 ${r.index.length} 項，擷取到 ${r.index.length - miss.length} 項${miss.length ? `，<b>缺 ${miss.length} 項</b>` : '，全部都有'}。` : '這份報告沒有意見彙總索引，無法自動核對是否漏項，請抽查。'}${dep.length ? `主管與索引不一致 ${dep.length} 項。` : ''}</p>
       ${r.noText.length ? `<p>沒有文字層的頁：第 ${ranges(r.noText)} 頁，須 OCR 後才能擷取。</p>` : ''}
       ${miss.length ? tbl(['主管', '索引標題', '頁碼'], miss.map(x => [x.dept, x.title, x.label])) : ''}
-      <p>表格勾稽（審定數－預算數＝比較增減）共 ${n.toLocaleString()} 列，不符 ${bad.length} 列${bad.length ? '。不符可能是報告原文誤植，也可能是擷取錯位，請點頁碼對照原頁：' : '。'}</p>
-      ${bad.length ? `<table><thead><tr><th>表名</th><th>項目</th><th>報告列數</th><th>應為</th><th>來源</th></tr></thead><tbody>${bad.map(([t, x]) => `<tr><td>${esc(t.title)}</td><td>${esc(x.v[0])}</td><td class="n bad">${esc(x.v[x.bad.col])}</td><td class="n">${x.bad.expect.toLocaleString('en-US')}</td><td>${srcLink(t)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      ${rules.length ? `<table><thead><tr><th>表格檢誤</th><th>比對次數</th><th>不符</th></tr></thead><tbody>${rules.map(k => { const b = bad.filter(q => q[1].rule === k).length; return `<tr><td>${k}</td><td class="n">${r.tables.reduce((a, t) => a + (t.tested[k] || 0), 0).toLocaleString()}</td><td class="n${b ? ' bad' : ''}">${b}</td></tr>`; }).join('')}</tbody></table>` : '<p>沒有可檢誤的表格。</p>'}
+      ${skip.length ? `<p>縮排雜亂或舊式格式、未能完整檢誤的主要表 ${skip.length} 張，請自行抽查：${skip.map(srcLink).join('、')}</p>` : ''}
+      ${bad.length ? `<p>不符可能是報告原文誤植、編製口徑不同，也可能是擷取錯位，請點頁碼對照原頁：</p><table><thead><tr><th>檢誤</th><th>表名</th><th>項目</th><th>欄位</th><th>報告列數</th><th>應為</th><th>來源</th></tr></thead><tbody>${bad.map(([t, q]) => `<tr><td>${q.rule}</td><td>${esc(t.title)}${q.ref ? `<br><span class="meta">對照：${esc(q.ref)}</span>` : ''}</td><td>${esc(t.rows[q.row].v[0])}</td><td>${esc(t.head[q.col])}</td><td class="n bad">${esc(t.rows[q.row].v[q.col])}</td><td class="n">${q.expect === null ? '' : q.expect.toLocaleString('en-US')}</td><td>${srcLink(t)}</td></tr>`).join('')}</tbody></table>` : ''}`;
   }).join('<hr>');
 }
 const tbl = (h, rs) => `<table><thead><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rs.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;

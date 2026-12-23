@@ -59,15 +59,19 @@ const H = a => a.map(v => ({ v, s: S.head }));
 /* 審核意見清冊 */
 const opinionSheet = rs => ({ name: '審核意見', freeze: 1, filter: true, widths: [7, 14, 14, 18, 24, 18, 6, 44, 90, 60, 20, 10, 8, 26], rows: [H(['年度', '種類', '類別', '主管', '基金／事業／單位', '節次', '項次', '標題', '全文', '機關回復（據復）', '函請機關', '報告頁碼', 'PDF 頁', '來源檔案']),
   ...rs.map(r => [{ v: r.year, s: S.text }, r.kind, r.cat, r.dept, r.unit, r.section, r.no, r.title, r.text, r.reply, r.asked, r.label, { v: r.page, s: S.text }, r.file])] });
-/* 每表一張工作表＋目錄；金額轉為數值，勾稽不符的格標紅 */
+/* 檢誤說明 */
+const issueText = q => q.expect === null ? q.rule : `${q.rule}不符，應為 ${q.expect.toLocaleString('en-US')}`;
+/* 每表一張工作表＋目錄＋檢誤結果；金額轉為數值，檢誤不符的格標紅 */
 function tableSheets(ts, toNumber) {
-  const used = new Set(['目錄']), names = ts.map((t, i) => sheetName(`${i + 1}.${t.title}`, used));
-  const toc = { name: '目錄', freeze: 1, filter: true, widths: [6, 7, 52, 18, 26, 10, 8, 14, 12, 26], rows: [H(['序', '年度', '表名', '主管', '基金／事業／單位', '報告頁碼', 'PDF 頁', '單位', '勾稽不符', '來源檔案']),
-    ...ts.map((t, i) => [{ v: i + 1, s: S.text }, { v: t.year, s: S.text }, { v: t.title, s: S.link, link: `'${names[i]}'!A1` }, t.dept, t.unit, t.label, { v: t.page, s: S.text }, t.unitText, t.check ? { v: `${t.check.bad}／${t.check.n}`, s: t.check.bad ? S.badText : S.text } : '', t.file])] };
-  return [toc, ...ts.map((t, i) => ({
+  const used = new Set(['目錄', '檢誤結果']), names = ts.map((t, i) => sheetName(`${i + 1}.${t.title}`, used));
+  const toc = { name: '目錄', freeze: 1, filter: true, widths: [6, 7, 52, 18, 26, 10, 8, 14, 12, 26], rows: [H(['序', '年度', '表名', '主管', '基金／事業／單位', '報告頁碼', 'PDF 頁', '單位', '檢誤不符', '來源檔案']),
+    ...ts.map((t, i) => [{ v: i + 1, s: S.text }, { v: t.year, s: S.text }, { v: t.title, s: S.link, link: `'${names[i]}'!A1` }, t.dept, t.unit, t.label, { v: t.page, s: S.text }, t.unitText, { v: `${t.issues.length}／${Object.values(t.tested).reduce((a, b) => a + b, 0)}`, s: t.issues.length ? S.badText : S.text }, t.file])] };
+  const bad = ts.flatMap((t, i) => t.issues.map(q => [q.rule, { v: t.year, s: S.text }, { v: t.title, s: S.link, link: `'${names[i]}'!A1` }, t.rows[q.row].v[0], t.head[q.col], q.got === null ? '' : { v: q.got, s: S.bad }, q.expect === null ? '' : { v: q.expect, s: Number.isInteger(q.expect) ? S.num : S.num2 }, q.ref || '', { v: t.page, s: S.text }, t.file]));
+  const log = { name: '檢誤結果', freeze: 1, filter: true, widths: [20, 7, 48, 34, 28, 22, 22, 40, 8, 26], rows: [H(['檢誤', '年度', '表名', '項目', '欄位', '報告列數', '應為', '對照表', 'PDF 頁', '來源檔案']), ...(bad.length ? bad : [['所選表格檢誤全數相符']])] };
+  return [toc, log, ...ts.map((t, i) => ({
     name: names[i], freeze: 4, widths: t.head.map((_, c) => c ? 20 : 40),
     rows: [[{ v: t.title, s: S.title }], [{ v: [t.date, t.unitText && '單位：' + t.unitText].filter(Boolean).join('　'), s: S.note }], [{ v: `來源：${t.file} 第 ${t.page} 頁${t.label ? `（${t.label}）` : ''}`, s: S.note }], H(t.head),
-      ...t.rows.map(r => r.v.map((v, c) => { const n = c ? toNumber(v) : null, b = r.bad && r.bad.col === c; return { v: n ?? v, s: n === null ? (b ? S.badText : S.text) : b ? S.bad : /\./.test(v) ? S.num2 : S.num }; }).concat(r.bad ? [{ v: `勾稽不符，應為 ${r.bad.expect.toLocaleString('en-US')}`, s: S.badText }] : [])),
+      ...t.rows.map((r, n) => { const q = t.issues.filter(q => q.row === n); return r.v.map((v, c) => { const x = c ? toNumber(v) : null, b = q.some(q => q.col === c); return { v: x ?? v, s: x === null ? (b ? S.badText : S.text) : b ? S.bad : /\./.test(v) ? S.num2 : S.num }; }).concat(q.length ? [{ v: [...new Set(q.map(q => `${t.head[q.col]}：${issueText(q)}`))].join('；'), s: S.badText }] : []); }),
       ...(t.notes ? t.notes.split('\n').map(n => [{ v: n, s: S.note }]) : [])],
   }))];
 }
@@ -90,5 +94,5 @@ async function docx(rs, title) {
     ['word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}"><w:body>${p(title, 'Title')}${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1304" w:bottom="1440" w:left="1304" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`],
   ]);
 }
-root.AuditExport = { xlsx, docx, opinionSheet, tableSheets };
+root.AuditExport = { issueText, xlsx, docx, opinionSheet, tableSheets };
 })(typeof window !== 'undefined' ? window : globalThis);
