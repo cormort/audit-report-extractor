@@ -252,16 +252,25 @@ function bandRows(b, n) {
   const col = i => i.c[0];
   const lines = toLines(b).map(l => {
     const cells = [...Array(n)].map((_, c) => l.its.filter(i => col(i) === c));
-    return { y: l.y, x: cells[0].length ? cells[0][0].x : null, v: cells.map(joinItems) };
+    return { y: l.y, h: l.h, x: cells[0].length ? cells[0][0].x : null, v: cells.map(joinItems) };
   });
   const numCnt = [...Array(n)].map((_, c) => c ? lines.filter(l => isNum(l.v[c])).length : 0);
   const merge = (a, z) => { a.v = a.v.map((s, c) => tight(s && z.v[c] ? s + (/[A-Za-z]$/.test(s) && /^[A-Za-z]/.test(z.v[c]) ? ' ' : '') + z.v[c] : s || z.v[c])); return a; };
   if (Math.max(...numCnt) < 2 && lines.length > 1 && lines.filter(l => l.v[0]).length <= 3) return [lines.reduce(merge)]; // 一格多行＝同一列
   const only0 = l => l && l.v[0] && l.v.slice(1).every(s => !s), no0 = l => l && !l.v[0], hasNum = l => l.v.slice(1).some(s => isNum(s.replace(/^[﹡＊*]\s*/, '')));
+  // 名稱折成多行、數字只對齊其中一行或置中：先併「名稱｜數字｜名稱」，再併行距明顯較緊的相鄰行
+  for (let i = 1; i + 1 < lines.length; i++) if (no0(lines[i]) && hasNum(lines[i]) && only0(lines[i - 1]) && !lines[i - 1].done && only0(lines[i + 1])) {
+    const [a, b, c] = lines.splice(i - 1, 3); lines.splice(i - 1, 0, Object.assign(merge(merge(a, b), c), { end: c.y, done: true }));
+  }
+  const gap = lines.map((l, i) => i ? l.y - (lines[i - 1].end || lines[i - 1].y) : Infinity), mid = gap.slice(1).sort((x, y) => x - y)[(lines.length - 1) >> 1];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    let j = i; while (j + 1 < lines.length && lines[j + 1].v[0] && gap[j + 1] < Math.min(mid * 0.7, lines[i].h * 1.5)) j++;
+    const g = lines.slice(i, j + 1);
+    if (j > i && lines[i].v[0] && g.filter(l => !only0(l)).length === 1) { g.reduce(merge).done = true; lines.splice(i + 1, j - i); gap.splice(i + 1, j - i); }
+  }
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i], p = out[out.length - 1];
-    if (no0(l) && hasNum(l) && only0(p) && !p.done && only0(lines[i + 1])) { merge(p, l); merge(p, lines[++i]); p.done = true; continue; } // 名稱兩行、數字置中
     if (p && l.v.some(Boolean) && l.v.every((s, c) => !s || (c && /^\d$/.test(s) && /,\d{3}\.\d$/.test(p.v[c])))) { merge(p, l); continue; } // 欄寬不足，末位小數折到下一行
     if (no0(l) && !hasNum(l) && p) { merge(p, l); continue; } // 說明欄續行
     if (p && !hasNum(l) && l.v[0] && l.v.slice(1).some(Boolean) && lastTextOpen(p, l)) { merge(p, l); continue; } // 名稱與說明欄同時續行
