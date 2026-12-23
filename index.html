@@ -66,6 +66,7 @@ td{border:1px solid var(--border);padding:4px 8px;vertical-align:top}td:first-ch
   <progress id="bar" max="1" value="0" hidden aria-label="解析進度"></progress>
   <div id="msg" class="muted" role="status"></div>
   <ul class="files" id="files"></ul>
+  <button class="sec" id="clr" style="margin-top:10px" hidden>清空</button>
 </section>
 
 <div id="work" hidden>
@@ -123,7 +124,7 @@ const UI = {
 const srcLink = r => `<a href="${docs[r.doc].url}#page=${r.page}" target="_blank" rel="noopener">${esc(r.label || 'PDF')}（PDF 第 ${r.page} 頁）</a>`;
 
 /* ── 讀檔 ── */
-let busy = false;
+let busy = false, edited = false;
 async function load(files) {
   if (busy) return;
   files = [...files].filter(f => /\.pdf$/i.test(f.name) && !docs.some(d => d.name === f.name && d.size === f.size));
@@ -147,7 +148,7 @@ async function load(files) {
     }
     $('msg').textContent = '完成。';
   } catch (e) { $('msg').textContent = '無法啟動 PDF 解析：' + e.message; }
-  finally { busy = false; $('file').disabled = false; $('file').value = ''; $('bar').hidden = true; }
+  finally { busy = false; $('file').disabled = false; $('file').value = ''; $('bar').hidden = true; $('clr').hidden = !docs.length; }
   if (!UI.tb.rows.some(t => t.main)) $('which').value = 'all'; // 總決算審核報告沒有各基金的四張表
   if (UI.op.rows.length || UI.tb.rows.length) {
     $('work').hidden = false;
@@ -216,7 +217,7 @@ $('l-op').addEventListener('toggle', e => { // 展開時才產生全文
   d.insertAdjacentHTML('beforeend', `<div class="lab">全文（可直接修改，匯出時採用修改後內容）</div><div class="txt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="全文" data-e="text">${hl(r.text)}</div>`
     + (r.reply ? `<div class="lab">機關回復（據復）</div><div class="txt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="機關回復" data-e="reply">${hl(r.reply)}</div>` : ''));
 }, true);
-$('l-op').addEventListener('input', e => { const f = e.target.dataset.e; if (f) { const r = UI.op.rows[e.target.closest('details').dataset.i]; r[f] = e.target.innerText.replace(/\n{2,}/g, '\n').trim(); r._t = null; } });
+$('l-op').addEventListener('input', e => { const f = e.target.dataset.e; if (f) { const r = UI.op.rows[e.target.closest('details').dataset.i]; r[f] = e.target.innerText.replace(/\n{2,}/g, '\n').trim(); r._t = null; edited = true; } });
 
 /* ── 表格 ── */
 let cur = null;
@@ -268,6 +269,8 @@ const show = k => tabs.forEach(t => { const on = t === k; $('p-' + t).hidden = !
 tabs.forEach((k, i) => { $('t-' + k).onclick = () => show(k); $('t-' + k).onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (d) { const n = tabs[(i + d) % 3]; show(n); $('t-' + n).focus(); } }; });
 $('file').onchange = e => load(e.target.files);
 if ($('file').files.length) load($('file').files); // 程式載完前就選好的檔案
+// 清空＝重新開啟頁面：報告、勾選、篩選與記憶體一併清掉
+$('clr').onclick = () => { if (!edited || confirm('修改過的意見內容還沒匯出的話會遺失，確定清空？')) location.replace(location.href.split('#')[0]); };
 const drop = $('drop');
 ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 drop.addEventListener('dragover', () => drop.classList.add('over'));
