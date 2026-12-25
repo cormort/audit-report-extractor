@@ -63,6 +63,8 @@ td{border:1px solid var(--border);padding:4px 8px;vertical-align:top}td:first-ch
   <label class="drop" id="drop"><strong>將審核報告 PDF 拖曳到此處，或點選選擇檔案</strong>
     <small>可多選、可跨年度合併；總決算審核報告、附屬單位決算（營業／非營業）附冊皆可。掃描影像檔須先 OCR。</small>
     <input type="file" id="file" accept="application/pdf,.pdf" multiple></label>
+  <div class="row" id="ex" style="margin-top:10px"><span class="muted">手邊沒有檔案？載入範例：</span>
+    <button class="sec" data-ex="非營業部分,非營業部分附表">114 年度非營業基金（2 份，20 MB）</button><button class="sec" data-ex="營業部分">114 年度國營事業（13 MB）</button></div>
   <progress id="bar" max="1" value="0" hidden aria-label="解析進度"></progress>
   <div id="msg" class="muted" role="status"></div>
   <ul class="files" id="files"></ul>
@@ -156,6 +158,20 @@ async function load(files) {
     refresh('op'); refresh('tb'); renderCheck();
   }
 }
+$('ex').onclick = async e => { // samples/ 為審計部公開的 114 年度審核報告
+  const ex = e.target.dataset.ex; if (!ex || busy) return;
+  busy = true; $('file').disabled = true; $('msg').textContent = '下載範例檔中…';
+  let fs;
+  try {
+    fs = await Promise.all(ex.split(',').map(async x => {
+      const n = `114年度中央政府總決算附屬單位決算及綜計表審核報告_${x}.pdf`, r = await fetch('samples/' + encodeURIComponent(n));
+      if (!r.ok) throw Error('HTTP ' + r.status);
+      return new File([await r.blob()], n, { type: 'application/pdf' });
+    }));
+  } catch (err) { $('msg').textContent = '範例檔載入失敗（離線開啟時請改用線上版）：' + err.message; }
+  busy = false; $('file').disabled = false;
+  if (fs) load(fs);
+};
 function showFiles() {
   $('files').innerHTML = docs.map(d => {
     if (d.error) return `<li><b>${esc(d.name)}</b> <span class="e">讀取失敗：${esc(d.error)}</span></li>`;
